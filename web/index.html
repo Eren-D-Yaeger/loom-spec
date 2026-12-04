@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>LoomSpec — Atelier Marker Nesting &amp; Traceable LCA</title>
+  <link rel="stylesheet" href="./styles/atelier.css" />
+</head>
+<body>
+  <header class="masthead">
+    <h1>LoomSpec</h1>
+    <div class="sub">Atelier Marker Nesting · Grainline &amp; Defect Avoidance · Traceable BOM LCA · HackTheFashion Global'26 ($10,000)</div>
+  </header>
+
+  <main class="shell">
+    <div class="editorial-bar">
+      <div class="btn-row">
+        <button class="btn active" data-g="tailored_trench">Tailored Trench Coat</button>
+        <button class="btn" data-g="workwear_overshirt">Selvedge Overshirt</button>
+        <button class="btn" data-g="pleated_trouser">Pleated Atelier Trouser</button>
+      </div>
+      <button id="exportBtn" class="btn export">Export Cut-Sheet Spec</button>
+    </div>
+
+    <div id="statStrip" class="stat-strip"></div>
+
+    <div class="atelier-grid">
+      <div class="canvas-frame">
+        <div class="frame-head">
+          <span id="markerHead">Loading marker layout...</span>
+          <span>WARP ↔ HORIZONTAL · SEAM ALLOWANCE DASHED</span>
+        </div>
+        <canvas id="markerCanvas"></canvas>
+      </div>
+
+      <aside class="spec-panel">
+        <h2>Atelier Cutting Parameters</h2>
+        <div class="field">
+          <label><span>Textile &amp; LCA Factor</span></label>
+          <select id="fabricSel">
+            <option value="tencel_twill">Tencel™ Lyocell Twill (2.4 kg CO₂e/kg)</option>
+            <option value="organic_linen">Belgian Organic Linen (3.1 kg CO₂e/kg)</option>
+            <option value="recycled_wool">GRS Recycled Melton Wool (5.1 kg CO₂e/kg)</option>
+            <option value="virgin_polyester">Virgin Polyester Baseline (9.5 kg CO₂e/kg)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label><span>Usable Bolt Width</span><span id="boltVal">150 cm</span></label>
+          <input id="boltSlider" type="range" min="120" max="165" step="5" value="150" />
+        </div>
+        <div class="field">
+          <label><span>Plaid / Stripe Repeat Lock</span><span id="plaidVal">Off (Solid)</span></label>
+          <input id="plaidSlider" type="range" min="0" max="12" step="2" value="0" />
+        </div>
+        <label class="check-row">
+          <input id="defectCheck" type="checkbox" />
+          <span>Inject Fabric Roll Defect Zone (34×26 cm Keep-Out)</span>
+        </label>
+        <div id="lcaBox" class="lca-card"></div>
+      </aside>
+    </div>
+  </main>
+
+  <script type="module" src="./dist/app.js"></script>
+</body>
+</html>
