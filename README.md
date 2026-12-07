@@ -1,20 +1,49 @@
-# LoomSpec
+# LoomSpec — Clothsy AI Try-On + Fit-to-Pattern Sustainable Atelier
 
-Atelier Pattern Marker Nesting, Defect Avoidance & Traceable Textile LCA Studio built specifically for **HackTheFashion Global'26 (\$10,000)**.
+Built for **HackTheFashion Global'26 (\$10,000 Cash)** — Track: **Try-On Shopping Experience & Fashion for All**.
 
-## Why LoomSpec?
-Fashion-tech hackathon entries are flooded with AI lookbook generators while real garment production loses **15–22% of woven fabric** at the cutting table. **LoomSpec** is an engineering-grade atelier workbench that treats every centimeter of bolt fabric as a physical and carbon asset:
-- **Grainline-Locked 2D Marker Nesting** (`core/marker_nester.hpp`): Packs garment pattern pieces with explicit warp grainline locks, +1.5 cm seam allowance, fabric-specific wash shrinkage compensation, plaid/stripe repeat snapping, and rectangular fabric-defect keep-out avoidance.
-- **Traceable Textile LCA BOM**: Calculates exact garment mass, scrap area, fabric cost, and CO₂e footprint using cited Higg MSI / Textile Exchange emission factors (Tencel™ Lyocell 2.4 vs Virgin Polyester 9.5 kg CO₂e/kg).
-- **Editorial Atelier UI + Cut-Sheet Export**: Clean gallery-white Vogue editorial layout (zero dark-mode AI clutter) with live bolt marker canvas and exportable cut-sheets.
+## End-to-End Shopper & Atelier Value
 
-## Measured Results
-- **C++17 Marker Nester** (`core/nester_bench.cpp`): `4/4` assertions passing, **87.6% fabric utilization** on a 10-piece tailored trench coat (180.4 cm on 150 cm bolt), **P50 4.7 µs / P99 6.3 µs**.
-- **Python FastAPI + pytest** (`api/`, `tests/`): `5/5` tests passing including strict defect keep-out verification, plaid-repeat length trade-off, and SVG cut-sheet generation.
+Online apparel suffers from two coupled waste loops: shoppers guess sizes (driving ~30% fit returns) and garment cutting tables lose **15–22% of woven fabric** to unoptimized marker layouts. **LoomSpec** goes beyond a thin single-call try-on wrapper by connecting three verified stages in one experience:
 
-## Quick Verification
-```bash
-g++ -O3 -std=c++17 core/nester_bench.cpp -o core/nester_bench && ./core/nester_bench
-python -m pytest -q
-uvicorn api.main:app --port 8042
+1. **Anthropometric Fit & Size Grader (`POST /api/v1/fit`)**: Maps chest, waist, and height measurements to graded pattern sizes (`S / M / L / XL`), ease allowance, sleeve adjustment, and return-risk band (`LOW / MODERATE / HIGH`).
+2. **Server-Side Clothsy AI Virtual Try-On (`POST /api/v1/tryon`)**:
+   - Calls the official **Clothsy AI (FabricVTON)** Developer API (`POST https://api.clothsyai.fabricvton.com/api/v1/tryons` → poll `GET /tryons/{id}`) strictly from the FastAPI server using `os.environ["CLOTHSY_API_KEY"]` — **the key is never shipped to browser code or committed to git**.
+   - Enforces mandatory **photo-owner consent** (`consent_confirmed=true`), **18+ adult-only gate** (`is_adult_18_plus=true`), and **public HTTPS SSRF validation** (blocking `localhost` and private IP ranges).
+   - Reports exact end-to-end `latency_ms` and `poll_attempts`. When `CLOTHSY_API_KEY` is unset (e.g., on GitHub Pages static preview), clearly displays **`OFFLINE_SIMULATION (Not live Clothsy AI output)`**.
+3. **Made-to-Fit 2D Marker Nesting & Traceable Textile LCA (`core/marker_nester.hpp` + `POST /api/v1/nest` + `/export-svg`)**:
+   - Scales pattern pieces by the shopper's recommended size grade (`0.93x`–`1.14x`) and packs them on the fabric bolt with warp grainline locks, +1.5 cm seam allowance, wash shrinkage compensation, plaid-repeat snapping, and roll defect keep-out avoidance.
+   - Computes garment fabric mass, scrap area, cost, and CO₂e footprint using cited Higg MSI / Textile Exchange emission factors (Tencel™ Lyocell 2.4 vs Virgin Polyester 9.5 kg CO₂e/kg) and exports a production SVG cut-sheet.
+
+## Architecture
+
 ```
+Shopper Browser (Atelier UI)
+   │ 1. Measurements + Garment + Consent/18+ Gate
+   ▼
+FastAPI Server (api/main.py)
+   ├── POST /api/v1/fit   ──▶ Anthropometric Size Grader (S/M/L/XL + return-risk)
+   ├── POST /api/v1/tryon ──▶ api/clothsy_client.py ──(Bearer CLOTHSY_API_KEY)──▶ Clothsy AI API
+   └── POST /api/v1/nest  ──▶ Grainline-Locked Marker Nester (C++17 / Python) + Higg MSI LCA + SVG
+```
+
+## Quickstart & Verification
+
+```bash
+# 1. Run C++17 marker nester benchmark
+g++ -O3 -std=c++17 core/nester_bench.cpp -o core/nester_bench && ./core/nester_bench
+
+# 2. Run full Python + FastAPI + Clothsy API mock-poll + SSRF/Consent test suite
+python -m pytest tests -v
+
+# 3. Run local server (set CLOTHSY_API_KEY for live Clothsy AI try-on)
+export CLOTHSY_API_KEY="clothsy_live_..."
+uvicorn api.main:app --host 127.0.0.1 --port 8042
+```
+
+## Responsible Image Policy & Honest Disclosure
+
+- **Consent, Minors & URL Trust Boundary**: Both UI and backend enforce explicit photo-owner consent and 18+ adult confirmation before submitting any try-on request (`422 CONSENT_REQUIRED` / `422 MINORS_PROHIBITED`). LoomSpec validates `https://` syntax and blocks literal private/loopback/link-local IPs, and supports an optional `CLOTHSY_ALLOWED_IMAGE_HOSTS` CDN allowlist; because image URLs are forwarded to Clothsy's remote fetcher rather than fetched locally, DNS/redirect SSRF enforcement on outbound image fetches relies on Clothsy's fetcher or the host allowlist.
+- **Offline Simulation Transparency**: Static GitHub Pages and local runs without `CLOTHSY_API_KEY` execute in `OFFLINE_SIMULATION` mode and never fabricate live Clothsy AI try-on images.
+- **Benchmark Scope**: The C++17 P50 4.7 µs latency applies to the local 2D marker nester; live Clothsy AI virtual try-on latency is measured and reported separately per request via `latency_ms` and `poll_attempts`.
+- **AI Assistance Disclosure**: Built with AI-assisted engineering; all C++17 benchmarks, FastAPI endpoints, SSRF/consent guards, and Clothsy API polling tests were executed and verified locally.

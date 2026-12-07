@@ -85,6 +85,46 @@ GARMENTS: Dict[str, Dict[str, Any]] = {
 }
 
 
+SIZE_GRADES: Dict[str, Dict[str, Any]] = {
+    "S": {"scale": 0.93, "chest_cm": (84.0, 92.0), "waist_cm": (68.0, 76.0), "label": "Small (EU 46 / US 36)"},
+    "M": {"scale": 1.00, "chest_cm": (92.0, 100.0), "waist_cm": (76.0, 84.0), "label": "Medium (EU 48-50 / US 38-40)"},
+    "L": {"scale": 1.07, "chest_cm": (100.0, 108.0), "waist_cm": (84.0, 92.0), "label": "Large (EU 52 / US 42)"},
+    "XL": {"scale": 1.14, "chest_cm": (108.0, 118.0), "waist_cm": (92.0, 104.0), "label": "Extra Large (EU 54-56 / US 44)"},
+}
+
+
+def recommend_fit(chest_cm: float, waist_cm: float, height_cm: float, garment_id: str = "tailored_trench") -> Dict[str, Any]:
+    """Deterministic anthropometric size grader linking shopper measurements to pattern grading."""
+    if not (65.0 <= chest_cm <= 145.0) or not (50.0 <= waist_cm <= 135.0) or not (135.0 <= height_cm <= 215.0):
+        raise ValueError("Measurements out of supported anthropometric range")
+    garment = GARMENTS.get(garment_id, GARMENTS["tailored_trench"])
+    best_size = "M"
+    best_dist = 1e9
+    for sz, spec in SIZE_GRADES.items():
+        c_mid = 0.5 * (spec["chest_cm"][0] + spec["chest_cm"][1])
+        w_mid = 0.5 * (spec["waist_cm"][0] + spec["waist_cm"][1])
+        dist = abs(chest_cm - c_mid) * 1.2 + abs(waist_cm - w_mid)
+        if dist < best_dist:
+            best_dist = dist
+            best_size = sz
+    spec = SIZE_GRADES[best_size]
+    c_mid = 0.5 * (spec["chest_cm"][0] + spec["chest_cm"][1])
+    ease_cm = round((c_mid + 8.0) - chest_cm, 1)
+    confidence_pct = max(62, min(98, int(round(98 - best_dist * 1.8))))
+    return_risk = "LOW" if confidence_pct >= 85 else ("MODERATE" if confidence_pct >= 74 else "HIGH")
+    return {
+        "garment_id": garment_id,
+        "garment_name": garment["name"],
+        "recommended_size": best_size,
+        "size_label": spec["label"],
+        "pattern_grade_scale": spec["scale"],
+        "estimated_ease_cm": ease_cm,
+        "fit_confidence_pct": confidence_pct,
+        "return_risk_band": return_risk,
+        "sleeve_adjust_cm": round((height_cm - 172.0) * 0.18, 1),
+    }
+
+
 def _overlaps(x1: float, y1: float, w1: float, h1: float, x2: float, y2: float, w2: float, h2: float) -> bool:
     return not (x1 + w1 <= x2 + 1e-6 or x2 + w2 <= x1 + 1e-6 or y1 + h1 <= y2 + 1e-6 or y2 + h2 <= y1 + 1e-6)
 
@@ -96,16 +136,25 @@ def run_marker_nesting(
     seam_allowance_cm: float = 1.5,
     plaid_repeat_cm: float = 0.0,
     include_defect: bool = False,
+    size_code: str = "M",
 ) -> Dict[str, Any]:
+    if not (90.0 <= bolt_width_cm <= 240.0):
+        raise ValueError("bolt_width_cm must be within 90..240 cm")
+    if not (0.0 <= seam_allowance_cm <= 5.0):
+        raise ValueError("seam_allowance_cm must be within 0..5 cm")
+    if not (0.0 <= plaid_repeat_cm <= 30.0):
+        raise ValueError("plaid_repeat_cm must be within 0..30 cm")
     garment = GARMENTS.get(garment_id, GARMENTS["tailored_trench"])
     fabric = FABRICS.get(fabric_id, FABRICS["tencel_twill"])
+    grade = SIZE_GRADES.get(size_code.upper(), SIZE_GRADES["M"])
+    grade_scale = grade["scale"]
     shrink_mult = 1.0 + fabric["shrinkage_pct"] / 100.0
     defects = [{"x": 22.0, "y": 12.0, "w": 34.0, "h": 26.0}] if include_defect else []
 
     prep = []
     for p in garment["pieces"]:
-        w = (p["w"] + 2.0 * seam_allowance_cm) * shrink_mult
-        h = (p["h"] + 2.0 * seam_allowance_cm) * shrink_mult
+        w = (p["w"] * grade_scale + 2.0 * seam_allowance_cm) * shrink_mult
+        h = (p["h"] * grade_scale + 2.0 * seam_allowance_cm) * shrink_mult
         if plaid_repeat_cm > 0.0:
             # Plaid/stripe matching snaps height up to repeat grid (honest utilization penalty)
             h = (int(h // plaid_repeat_cm) + 1) * plaid_repeat_cm
@@ -139,7 +188,9 @@ def run_marker_nesting(
                         best_score = score
                         best = {"name": p["name"], "x": round(x, 2), "y": round(y, 2), "w": round(pw, 2), "h": round(ph, 2), "rotated": o == 1}
         if best is None:
-            best = {"name": p["name"], "x": 0.0, "y": round(max_y, 2), "w": round(p["w"], 2), "h": round(p["h"], 2), "rotated": False}
+            raise ValueError(
+                f"Infeasible layout: piece '{p['name']}' ({p['w']:.1f}x{p['h']:.1f} cm) does not fit usable bolt width {bolt_width_cm:.1f} cm"
+            )
         placed.append(best)
         max_y = max(max_y, best["y"] + best["h"])
         used_cm2 += best["w"] * best["h"]
@@ -155,6 +206,8 @@ def run_marker_nesting(
     return {
         "garment_id": garment_id,
         "garment_name": garment["name"],
+        "size_code": size_code.upper() if size_code.upper() in SIZE_GRADES else "M",
+        "grade_scale": grade_scale,
         "fabric_id": fabric_id,
         "fabric_name": fabric["name"],
         "lca_source": fabric["source_ref"],

@@ -3,3 +3,9 @@ __pycache__/
 .pytest_cache/
 core/*.exe
 *.tmp.mp4
+
+media/_frames/
+media/_frames_bbox/
+media/_shots/
+media/_shots_bbox/
+media/*.wav

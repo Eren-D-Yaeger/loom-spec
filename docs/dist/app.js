@@ -4,7 +4,14 @@ let fabricId = "tencel_twill";
 let boltWidth = 150;
 let plaidRepeat = 0;
 let includeDefect = false;
+let currentSizeCode = "M";
 let lastResult = null;
+const SIZE_SCALES = {
+    S: { scale: 0.93, chestMid: 88, waistMid: 72, label: "Small (EU 46 / US 36)" },
+    M: { scale: 1.0, chestMid: 96, waistMid: 80, label: "Medium (EU 48-50 / US 38-40)" },
+    L: { scale: 1.07, chestMid: 104, waistMid: 88, label: "Large (EU 52 / US 42)" },
+    XL: { scale: 1.14, chestMid: 113, waistMid: 98, label: "Extra Large (EU 54-56 / US 44)" },
+};
 const FABRICS = {
     tencel_twill: { name: "Tencel™ Lyocell Twill (220 GSM)", gsm: 220, co2: 2.4, price: 18.5, shrink: 2.5, src: "Higg MSI v3.8 · Closed-loop lyocell" },
     organic_linen: { name: "Belgian Organic Linen (245 GSM)", gsm: 245, co2: 3.1, price: 22.0, shrink: 3.2, src: "Textile Exchange LCA 2024 · European flax" },
@@ -59,12 +66,13 @@ function overlaps(x1, y1, w1, h1, x2, y2, w2, h2) {
 function localNest() {
     const g = GARMENTS[garmentId];
     const f = FABRICS[fabricId];
+    const gradeScale = (SIZE_SCALES[currentSizeCode] || SIZE_SCALES.M).scale;
     const mult = 1 + f.shrink / 100;
     const defects = includeDefect ? [{ x: 22, y: 12, w: 34, h: 26 }] : [];
     const prep = g.pieces
         .map((p) => {
-        let w = (p.w + 3.0) * mult;
-        let h = (p.h + 3.0) * mult;
+        let w = (p.w * gradeScale + 3.0) * mult;
+        let h = (p.h * gradeScale + 3.0) * mult;
         if (plaidRepeat > 0)
             h = (Math.floor(h / plaidRepeat) + 1) * plaidRepeat;
         return { name: p.name, w, h, rot: p.rot && plaidRepeat === 0 };
@@ -100,7 +108,7 @@ function localNest() {
             }
         }
         if (!best)
-            best = { name: p.name, x: 0, y: Number(maxY.toFixed(2)), w: Number(p.w.toFixed(2)), h: Number(p.h.toFixed(2)), rotated: false };
+            throw new Error(`Infeasible layout: piece '${p.name}' exceeds bolt width ${boltWidth} cm`);
         placed.push(best);
         maxY = Math.max(maxY, best.y + best.h);
         used += best.w * best.h;
@@ -186,7 +194,23 @@ function drawMarker(res) {
         }
     });
 }
+function clearStaleLayout(msg) {
+    lastResult = null;
+    const headErr = document.getElementById("markerHead");
+    if (headErr) headErr.textContent = `INFEASIBLE LAYOUT: ${msg}`;
+    const stats = document.getElementById("statStrip");
+    if (stats) stats.textContent = "";
+    const lca = document.getElementById("lcaBox");
+    if (lca) lca.textContent = `Layout rejected: ${msg}`;
+    const canvas = document.getElementById("markerCanvas");
+    if (canvas) {
+        const ctx = canvas.getContext("2d");
+        if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+}
+let nestSeq = 0;
 async function refresh() {
+    const mySeq = ++nestSeq;
     document.querySelectorAll("[data-g]").forEach((b) => b.classList.toggle("active", b.dataset.g === garmentId));
     let res;
     try {
@@ -196,15 +220,30 @@ async function refresh() {
             body: JSON.stringify({
                 garment_id: garmentId, fabric_id: fabricId, bolt_width_cm: boltWidth,
                 seam_allowance_cm: 1.5, plaid_repeat_cm: plaidRepeat, include_defect: includeDefect,
+                size_code: currentSizeCode,
             }),
         });
+        if (r.status === 422) {
+            const errBody = await r.json().catch(() => ({ detail: "Infeasible layout" }));
+            if (mySeq !== nestSeq) return;
+            clearStaleLayout(errBody.detail || "Piece exceeds bolt width");
+            return;
+        }
         if (!r.ok)
             throw new Error();
         res = await r.json();
     }
     catch {
-        res = localNest();
+        try {
+            res = localNest();
+        }
+        catch (err) {
+            if (mySeq !== nestSeq) return;
+            clearStaleLayout(err && err.message ? err.message : "Piece exceeds bolt width");
+            return;
+        }
     }
+    if (mySeq !== nestSeq) return;
     lastResult = res;
     const stats = document.getElementById("statStrip");
     if (stats) {
@@ -217,13 +256,104 @@ async function refresh() {
     }
     const head = document.getElementById("markerHead");
     if (head)
-        head.textContent = `${res.garment_name} · ${res.placed.length} Pattern Pieces · Seam +1.5 cm · Shrinkage Adjusted`;
+        head.textContent = `${res.garment_name} [Size ${currentSizeCode}] · ${res.placed.length} Pattern Pieces · Seam +1.5 cm · Shrinkage Adjusted`;
     const lca = document.getElementById("lcaBox");
     if (lca)
         lca.innerHTML = `<strong>Material LCA Traceability</strong><br/>${res.fabric_name}<br/>Source: ${res.lca_source}<br/>Total Mass: ${res.fabric_mass_kg.toFixed(2)} kg`;
     drawMarker(res);
 }
+function updateFitLocal() {
+    const chest = Number(document.getElementById("chestInput")?.value || 96);
+    const waist = Number(document.getElementById("waistInput")?.value || 80);
+    const height = Number(document.getElementById("heightInput")?.value || 174);
+    let best = "M";
+    let bestDist = 1e9;
+    for (const [sz, spec] of Object.entries(SIZE_SCALES)) {
+        const dist = Math.abs(chest - spec.chestMid) * 1.2 + Math.abs(waist - spec.waistMid);
+        if (dist < bestDist) {
+            bestDist = dist;
+            best = sz;
+        }
+    }
+    currentSizeCode = best;
+    const spec = SIZE_SCALES[best];
+    const conf = Math.max(62, Math.min(98, Math.round(98 - bestDist * 1.8)));
+    const risk = conf >= 85 ? "LOW" : conf >= 74 ? "MODERATE" : "HIGH";
+    const sleeveAdj = ((height - 172) * 0.18).toFixed(1);
+    const fitEl = document.getElementById("fitSummary");
+    if (fitEl) {
+        fitEl.textContent = `Recommended Size: ${best} (${spec.scale.toFixed(2)}x grade · ${spec.label}) | Fit Confidence ${conf}% | Return Risk: ${risk} | Sleeve Adj: ${sleeveAdj} cm`;
+    }
+    refresh();
+}
+async function checkTryonHealth() {
+    const badge = document.getElementById("tryonModeBadge");
+    if (!badge)
+        return;
+    try {
+        const r = await fetch("/api/v1/health");
+        if (!r.ok)
+            throw new Error();
+        const data = await r.json();
+        badge.textContent = data.clothsy_live_configured ? "LIVE CLOTHSY AI API (Server Key Set)" : "OFFLINE_SIMULATION (Set CLOTHSY_API_KEY)";
+    }
+    catch {
+        badge.textContent = "OFFLINE_SIMULATION (Static Pages Preview)";
+    }
+}
+async function runTryon() {
+    const out = document.getElementById("tryonOutput");
+    const personUrl = document.getElementById("personUrlInput")?.value || "";
+    const garmentUrl = document.getElementById("garmentUrlInput")?.value || "";
+    const consent = Boolean(document.getElementById("consentCheck")?.checked);
+    const adult = Boolean(document.getElementById("adultCheck")?.checked);
+    if (!out)
+        return;
+    if (!consent) {
+        out.textContent = "BLOCKED [CONSENT_REQUIRED]: Photo-owner consent must be confirmed.";
+        return;
+    }
+    if (!adult) {
+        out.textContent = "BLOCKED [MINORS_PROHIBITED]: Virtual try-on is restricted to 18+ adults.";
+        return;
+    }
+    out.textContent = "Submitting server-side Clothsy AI try-on request...";
+    try {
+        const r = await fetch("/api/v1/tryon", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                person_image_url: personUrl,
+                garment_image_url: garmentUrl,
+                garment_id: garmentId,
+                recommended_size: currentSizeCode,
+                consent_confirmed: consent,
+                is_adult_18_plus: adult,
+            }),
+        });
+        const data = await r.json();
+        if (!data.ok) {
+            out.textContent = `ERROR [${data.error_code || r.status}]: ${data.error || "Try-on failed"}`;
+            return;
+        }
+        if (data.mode === "LIVE_CLOTHSY_API") {
+            out.textContent = `LIVE CLOTHSY AI SUCCESS | id=${data.tryon_id} | latency=${data.latency_ms} ms | polls=${data.poll_attempts} | result=${data.result_url}`;
+        }
+        else {
+            out.textContent = `OFFLINE_SIMULATION (NOT live AI) | Size ${currentSizeCode} | latency=${data.latency_ms} ms | Target: ${data.endpoint} — Set server CLOTHSY_API_KEY for live try-on.`;
+        }
+    }
+    catch {
+        out.textContent = `OFFLINE_SIMULATION (Static Pages Preview — NOT live AI) | Verified consent=true, adult=true, Size ${currentSizeCode} | Run FastAPI server with CLOTHSY_API_KEY for live Clothsy AI API.`;
+    }
+}
 window.addEventListener("DOMContentLoaded", () => {
+    ["chestInput", "waistInput", "heightInput"].forEach((id) => {
+        document.getElementById(id)?.addEventListener("input", updateFitLocal);
+    });
+    document.getElementById("runTryonBtn")?.addEventListener("click", runTryon);
+    checkTryonHealth();
+    updateFitLocal();
     document.querySelectorAll("[data-g]").forEach((btn) => {
         btn.addEventListener("click", () => { garmentId = btn.dataset.g; refresh(); });
     });

@@ -33,7 +33,15 @@ let fabricId = "tencel_twill";
 let boltWidth = 150;
 let plaidRepeat = 0;
 let includeDefect = false;
+let currentSizeCode = "M";
 let lastResult: NestRes | null = null;
+
+const SIZE_SCALES: Record<string, { scale: number; chestMid: number; waistMid: number; label: string }> = {
+  S: { scale: 0.93, chestMid: 88, waistMid: 72, label: "Small (EU 46 / US 36)" },
+  M: { scale: 1.0, chestMid: 96, waistMid: 80, label: "Medium (EU 48-50 / US 38-40)" },
+  L: { scale: 1.07, chestMid: 104, waistMid: 88, label: "Large (EU 52 / US 42)" },
+  XL: { scale: 1.14, chestMid: 113, waistMid: 98, label: "Extra Large (EU 54-56 / US 44)" },
+};
 
 const FABRICS: Record<string, { name: string; gsm: number; co2: number; price: number; shrink: number; src: string }> = {
   tencel_twill: { name: "Tencel™ Lyocell Twill (220 GSM)", gsm: 220, co2: 2.4, price: 18.5, shrink: 2.5, src: "Higg MSI v3.8 · Closed-loop lyocell" },
@@ -92,12 +100,13 @@ function overlaps(x1: number, y1: number, w1: number, h1: number, x2: number, y2
 function localNest(): NestRes {
   const g = GARMENTS[garmentId];
   const f = FABRICS[fabricId];
+  const gradeScale = (SIZE_SCALES[currentSizeCode] || SIZE_SCALES.M).scale;
   const mult = 1 + f.shrink / 100;
   const defects: Defect[] = includeDefect ? [{ x: 22, y: 12, w: 34, h: 26 }] : [];
   const prep = g.pieces
     .map((p) => {
-      let w = (p.w + 3.0) * mult;
-      let h = (p.h + 3.0) * mult;
+      let w = (p.w * gradeScale + 3.0) * mult;
+      let h = (p.h * gradeScale + 3.0) * mult;
       if (plaidRepeat > 0) h = (Math.floor(h / plaidRepeat) + 1) * plaidRepeat;
       return { name: p.name, w, h, rot: p.rot && plaidRepeat === 0 };
     })
@@ -231,6 +240,7 @@ async function refresh(): Promise<void> {
       body: JSON.stringify({
         garment_id: garmentId, fabric_id: fabricId, bolt_width_cm: boltWidth,
         seam_allowance_cm: 1.5, plaid_repeat_cm: plaidRepeat, include_defect: includeDefect,
+        size_code: currentSizeCode,
       }),
     });
     if (!r.ok) throw new Error();
@@ -250,13 +260,92 @@ async function refresh(): Promise<void> {
     `;
   }
   const head = document.getElementById("markerHead");
-  if (head) head.textContent = `${res.garment_name} · ${res.placed.length} Pattern Pieces · Seam +1.5 cm · Shrinkage Adjusted`;
+  if (head) head.textContent = `${res.garment_name} [Size ${currentSizeCode}] · ${res.placed.length} Pattern Pieces · Seam +1.5 cm · Shrinkage Adjusted`;
   const lca = document.getElementById("lcaBox");
   if (lca) lca.innerHTML = `<strong>Material LCA Traceability</strong><br/>${res.fabric_name}<br/>Source: ${res.lca_source}<br/>Total Mass: ${res.fabric_mass_kg.toFixed(2)} kg`;
   drawMarker(res);
 }
 
+function updateFitLocal(): void {
+  const chest = Number((document.getElementById("chestInput") as HTMLInputElement | null)?.value || 96);
+  const waist = Number((document.getElementById("waistInput") as HTMLInputElement | null)?.value || 80);
+  const height = Number((document.getElementById("heightInput") as HTMLInputElement | null)?.value || 174);
+  let best = "M";
+  let bestDist = 1e9;
+  for (const [sz, spec] of Object.entries(SIZE_SCALES)) {
+    const dist = Math.abs(chest - spec.chestMid) * 1.2 + Math.abs(waist - spec.waistMid);
+    if (dist < bestDist) { bestDist = dist; best = sz; }
+  }
+  currentSizeCode = best;
+  const spec = SIZE_SCALES[best];
+  const conf = Math.max(62, Math.min(98, Math.round(98 - bestDist * 1.8)));
+  const risk = conf >= 85 ? "LOW" : conf >= 74 ? "MODERATE" : "HIGH";
+  const sleeveAdj = ((height - 172) * 0.18).toFixed(1);
+  const fitEl = document.getElementById("fitSummary");
+  if (fitEl) {
+    fitEl.textContent = `Recommended Size: ${best} (${spec.scale.toFixed(2)}x grade · ${spec.label}) | Fit Confidence ${conf}% | Return Risk: ${risk} | Sleeve Adj: ${sleeveAdj} cm`;
+  }
+  refresh();
+}
+
+async function checkTryonHealth(): Promise<void> {
+  const badge = document.getElementById("tryonModeBadge");
+  if (!badge) return;
+  try {
+    const r = await fetch("/api/v1/health");
+    if (!r.ok) throw new Error();
+    const data = await r.json();
+    badge.textContent = data.clothsy_live_configured ? "LIVE CLOTHSY AI API (Server Key Set)" : "OFFLINE_SIMULATION (Set CLOTHSY_API_KEY)";
+  } catch {
+    badge.textContent = "OFFLINE_SIMULATION (Static Pages Preview)";
+  }
+}
+
+async function runTryon(): Promise<void> {
+  const out = document.getElementById("tryonOutput");
+  const personUrl = (document.getElementById("personUrlInput") as HTMLInputElement | null)?.value || "";
+  const garmentUrl = (document.getElementById("garmentUrlInput") as HTMLInputElement | null)?.value || "";
+  const consent = Boolean((document.getElementById("consentCheck") as HTMLInputElement | null)?.checked);
+  const adult = Boolean((document.getElementById("adultCheck") as HTMLInputElement | null)?.checked);
+  if (!out) return;
+  if (!consent) { out.textContent = "BLOCKED [CONSENT_REQUIRED]: Photo-owner consent must be confirmed."; return; }
+  if (!adult) { out.textContent = "BLOCKED [MINORS_PROHIBITED]: Virtual try-on is restricted to 18+ adults."; return; }
+  out.textContent = "Submitting server-side Clothsy AI try-on request...";
+  try {
+    const r = await fetch("/api/v1/tryon", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        person_image_url: personUrl,
+        garment_image_url: garmentUrl,
+        garment_id: garmentId,
+        recommended_size: currentSizeCode,
+        consent_confirmed: consent,
+        is_adult_18_plus: adult,
+      }),
+    });
+    const data = await r.json();
+    if (!data.ok) {
+      out.textContent = `ERROR [${data.error_code || r.status}]: ${data.error || "Try-on failed"}`;
+      return;
+    }
+    if (data.mode === "LIVE_CLOTHSY_API") {
+      out.textContent = `LIVE CLOTHSY AI SUCCESS | id=${data.tryon_id} | latency=${data.latency_ms} ms | polls=${data.poll_attempts} | result=${data.result_url}`;
+    } else {
+      out.textContent = `OFFLINE_SIMULATION (NOT live AI) | Size ${currentSizeCode} | latency=${data.latency_ms} ms | Target: ${data.endpoint} — Set server CLOTHSY_API_KEY for live try-on.`;
+    }
+  } catch {
+    out.textContent = `OFFLINE_SIMULATION (Static Pages Preview — NOT live AI) | Verified consent=true, adult=true, Size ${currentSizeCode} | Run FastAPI server with CLOTHSY_API_KEY for live Clothsy AI API.`;
+  }
+}
+
 window.addEventListener("DOMContentLoaded", () => {
+  ["chestInput", "waistInput", "heightInput"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("input", updateFitLocal);
+  });
+  document.getElementById("runTryonBtn")?.addEventListener("click", runTryon);
+  checkTryonHealth();
+  updateFitLocal();
   document.querySelectorAll<HTMLButtonElement>("[data-g]").forEach((btn) => {
     btn.addEventListener("click", () => { garmentId = btn.dataset.g!; refresh(); });
   });

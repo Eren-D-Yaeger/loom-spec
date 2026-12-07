@@ -9,10 +9,42 @@
 <body>
   <header class="masthead">
     <h1>LoomSpec</h1>
-    <div class="sub">Atelier Marker Nesting · Grainline &amp; Defect Avoidance · Traceable BOM LCA · HackTheFashion Global'26 ($10,000)</div>
+    <div class="sub">Clothsy AI Virtual Try-On · Fit-Size Grader · Grainline Marker Nesting &amp; Traceable LCA · HackTheFashion Global'26 ($10,000)</div>
   </header>
 
   <main class="shell">
+    <section class="tryon-studio" aria-label="Clothsy AI Virtual Try-On & Fit Grader">
+      <div class="tryon-head">
+        <div>
+          <h2>1. Shopper Fit Grader &amp; Clothsy AI Virtual Try-On</h2>
+          <p class="tryon-sub">Compute graded pattern size before cutting, then preview fit via server-side Clothsy AI (FabricVTON) API.</p>
+        </div>
+        <span id="tryonModeBadge" class="mode-badge">Checking Clothsy AI server mode...</span>
+      </div>
+      <div class="tryon-grid">
+        <div class="tryon-col">
+          <div class="meas-row">
+            <label>Chest (cm)<input id="chestInput" type="number" min="65" max="145" value="96" /></label>
+            <label>Waist (cm)<input id="waistInput" type="number" min="50" max="135" value="80" /></label>
+            <label>Height (cm)<input id="heightInput" type="number" min="135" max="215" value="174" /></label>
+          </div>
+          <div id="fitSummary" class="fit-card">Recommended Size: M (1.00x grade) · Low Return Risk</div>
+        </div>
+        <div class="tryon-col">
+          <div class="url-row">
+            <label>Shopper Photo (HTTPS URL)<input id="personUrlInput" type="url" value="https://cdn.example.com/atelier-model-consent.jpg" /></label>
+            <label>Garment Flat-Lay (HTTPS URL)<input id="garmentUrlInput" type="url" value="https://cdn.example.com/loomspec-trench-m.png" /></label>
+          </div>
+          <div class="policy-row">
+            <label class="check-inline"><input id="consentCheck" type="checkbox" checked /><span>Photo-owner consent confirmed</span></label>
+            <label class="check-inline"><input id="adultCheck" type="checkbox" checked /><span>Subject is 18+ adult (no minors)</span></label>
+            <button id="runTryonBtn" class="btn active" type="button">Run Clothsy Try-On</button>
+          </div>
+          <div id="tryonOutput" class="tryon-out">Click "Run Clothsy Try-On" to test server-side Clothsy AI proxy &amp; latency telemetry.</div>
+        </div>
+      </div>
+    </section>
+
     <div class="editorial-bar">
       <div class="btn-row">
         <button class="btn active" data-g="tailored_trench">Tailored Trench Coat</button>
@@ -59,6 +91,10 @@
         <div id="lcaBox" class="lca-card"></div>
       </aside>
     </div>
+
+    <footer class="disclosure">
+      <strong>Responsible Image Policy &amp; Honest Disclosure:</strong> Clothsy AI API calls run exclusively from the FastAPI server via <code>CLOTHSY_API_KEY</code> (never exposed in browser code). Explicit consent and 18+ adult confirmation are enforced on both UI and backend. Without a live key (or on static GitHub Pages), Try-On runs in clearly labeled <code>OFFLINE_SIMULATION</code> mode and does not fabricate live AI renders. C++17 P50 4.7 µs refers to the local 2D marker nester; live Clothsy AI latency is reported separately per request.
+    </footer>
   </main>
 
   <script type="module" src="./dist/app.js"></script>
